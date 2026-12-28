@@ -1,0 +1,176 @@
+import 'dart:convert';
+import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const categories = {
+  'Food': Colors.orange,
+  'Transport': Colors.blue,
+  'Data & airtime': Colors.purple,
+  'School': Colors.green,
+  'Other': Colors.grey,
+};
+
+class Expense {
+  Expense(this.title, this.kobo, this.category, this.date);
+  final String title;
+  final int kobo;
+  final String category;
+  final DateTime date;
+
+  Map<String, dynamic> toJson() =>
+      {'title': title, 'kobo': kobo, 'category': category, 'date': date.toIso8601String()};
+
+  factory Expense.fromJson(Map<String, dynamic> j) => Expense(
+      j['title'] as String, j['kobo'] as int, j['category'] as String,
+      DateTime.parse(j['date'] as String));
+}
+
+String naira(int kobo) => '₦${(kobo / 100).toStringAsFixed(2)}';
+
+void main() => runApp(const ExpenseApp());
+
+class ExpenseApp extends StatelessWidget {
+  const ExpenseApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'Expense Tracker',
+        theme: ThemeData(colorSchemeSeed: Colors.teal),
+        darkTheme: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.dark),
+        home: const HomeScreen(),
+      );
+}
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  SharedPreferences? prefs;
+  List<Expense> items = [];
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      prefs = p;
+      items = [
+        for (final e in jsonDecode(p.getString('expenses') ?? '[]') as List)
+          Expense.fromJson(e as Map<String, dynamic>),
+      ];
+    });
+  }
+
+  void update(List<Expense> next) {
+    setState(() => items = next);
+    prefs!.setString('expenses', jsonEncode([for (final e in next) e.toJson()]));
+  }
+
+  Future<void> add() async {
+    var title = '', amount = '', category = categories.keys.first;
+    String? error;
+    final expense = await showDialog<Expense>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: const Text('Add expense'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(
+                  decoration: const InputDecoration(labelText: 'What did you buy?'),
+                  onChanged: (v) => title = v.trim()),
+              TextField(
+                  decoration: InputDecoration(labelText: 'Amount (₦)', errorText: error),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (v) => amount = v.replaceAll(',', '').trim()),
+              DropdownButton<String>(
+                value: category,
+                isExpanded: true,
+                items: [
+                  for (final c in categories.keys) DropdownMenuItem(value: c, child: Text(c)),
+                ],
+                onChanged: (v) => setLocal(() => category = v!),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () {
+                final value = double.tryParse(amount);
+                if (title.isEmpty || value == null || !value.isFinite || value <= 0) {
+                  setLocal(() => error = 'Enter a name and an amount above zero');
+                } else {
+                  Navigator.pop(context,
+                      Expense(title, (value * 100).round(), category, DateTime.now()));
+                }
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (expense != null) update([expense, ...items]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final totals = <String, int>{};
+    for (final e in items) {
+      totals[e.category] = (totals[e.category] ?? 0) + e.kobo;
+    }
+    final total = totals.values.fold(0, (a, b) => a + b);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Expense Tracker')),
+      floatingActionButton: FloatingActionButton.extended(
+          onPressed: prefs == null ? null : add,
+          icon: const Icon(Icons.add),
+          label: const Text('Add expense')),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 96), children: [
+        Text('Total spent: ${naira(total)}',
+            style: Theme.of(context).textTheme.headlineSmall),
+        if (items.isEmpty) const Text('No expenses yet.'),
+        if (items.isNotEmpty)
+          SizedBox(
+            height: 200,
+            child: PieChart(PieChartData(sections: [
+              for (final t in totals.entries)
+                PieChartSectionData(
+                    value: t.value.toDouble(), color: categories[t.key], title: ''),
+            ])),
+          ),
+        for (final t in totals.entries)
+          ListTile(
+            dense: true,
+            leading: Icon(Icons.circle, color: categories[t.key]),
+            title: Text(t.key),
+            trailing: Text(naira(t.value)),
+          ),
+        const Divider(),
+        for (final e in items)
+          ListTile(
+            title: Text(e.title),
+            subtitle: Text(
+                '${e.category} · ${e.date.day}/${e.date.month}/${e.date.year} · ${naira(e.kobo)}'),
+            trailing: IconButton(
+              tooltip: 'Delete expense',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () => update([...items]..remove(e)),
+            ),
+          ),
+      ]),
+    );
+  }
+}
