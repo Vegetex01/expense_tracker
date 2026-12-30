@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'package:file_selector/file_selector.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'import_screen.dart';
+import 'statement.dart';
 
 const categories = {
   'Food': Colors.orange,
@@ -124,6 +127,39 @@ class _HomeScreenState extends State<HomeScreen> {
     if (expense != null) update([expense, ...items]);
   }
 
+  Future<void> importStatement() async {
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String text) => messenger.showSnackBar(SnackBar(content: Text(text)));
+    final file = await openFile(acceptedTypeGroups: const [
+      XTypeGroup(label: 'PDF', extensions: ['pdf'], mimeTypes: ['application/pdf']),
+    ]);
+    if (file == null) return;
+    say('Reading statement. A long one can take a while.');
+    List<Txn> found;
+    try {
+      final bytes = await file.readAsBytes();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      found = readStatement(bytes);
+    } catch (e) {
+      debugPrint('Import failed: $e');
+      say('Could not read this PDF. Password-protected files are not supported yet.');
+      return;
+    }
+    if (!mounted) return;
+    if (found.isEmpty) {
+      say('No debit transactions found. Is this an OPay statement?');
+      return;
+    }
+    final chosen = await Navigator.push<List<Expense>>(
+        context, MaterialPageRoute(builder: (_) => ImportScreen(found)));
+    if (chosen == null) return;
+    String key(Expense e) => '${e.date.toIso8601String()}|${e.kobo}|${e.title}';
+    final saved = items.map(key).toSet();
+    final fresh = chosen.where((e) => !saved.contains(key(e))).toList();
+    update([...items, ...fresh]..sort((a, b) => b.date.compareTo(a.date)));
+    say('Imported ${fresh.length}, skipped ${chosen.length - fresh.length} already saved.');
+  }
+
   @override
   Widget build(BuildContext context) {
     final totals = <String, int>{};
@@ -133,7 +169,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final total = totals.values.fold(0, (a, b) => a + b);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Expense Tracker')),
+      appBar: AppBar(title: const Text('Expense Tracker'), actions: [
+        TextButton(
+            onPressed: prefs == null ? null : importStatement,
+            child: const Text('Import statement')),
+      ]),
       floatingActionButton: FloatingActionButton.extended(
           onPressed: prefs == null ? null : add,
           icon: const Icon(Icons.add),
