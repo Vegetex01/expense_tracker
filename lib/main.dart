@@ -29,6 +29,15 @@ class Expense {
       DateTime.parse(j['date'] as String));
 }
 
+const monthNames = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+];
+
+/// One number per calendar month, so months sort across years.
+int monthKey(DateTime d) => d.year * 12 + d.month - 1;
+
+String monthLabel(int key) => '${monthNames[key % 12]} ${key ~/ 12}';
+
 String naira(int kobo) => '₦${(kobo / 100).toStringAsFixed(2)}';
 
 void main() => runApp(const ExpenseApp());
@@ -55,6 +64,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   SharedPreferences? prefs;
   List<Expense> items = [];
+  int? month; // null shows all months
 
   @override
   void initState() {
@@ -75,7 +85,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void update(List<Expense> next) {
-    setState(() => items = next);
+    setState(() {
+      // Show everything after adding, so new entries are not hidden.
+      if (next.length > items.length) month = null;
+      items = next;
+    });
     prefs!.setString('expenses', jsonEncode([for (final e in next) e.toJson()]));
   }
 
@@ -162,8 +176,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final months = {for (final e in items) monthKey(e.date)}.toList()
+      ..sort((a, b) => b.compareTo(a));
+    final selected = months.contains(month) ? month : null;
+    final shown = selected == null
+        ? items
+        : items.where((e) => monthKey(e.date) == selected).toList();
     final totals = <String, int>{};
-    for (final e in items) {
+    for (final e in shown) {
       totals[e.category] = (totals[e.category] ?? 0) + e.kobo;
     }
     final total = totals.values.fold(0, (a, b) => a + b);
@@ -179,6 +199,17 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: const Icon(Icons.add),
           label: const Text('Add expense')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 96), children: [
+        if (items.isNotEmpty)
+          DropdownButton<int?>(
+            value: selected,
+            isExpanded: true,
+            items: [
+              const DropdownMenuItem<int?>(value: null, child: Text('All months')),
+              for (final m in months)
+                DropdownMenuItem<int?>(value: m, child: Text(monthLabel(m))),
+            ],
+            onChanged: (v) => setState(() => month = v),
+          ),
         Text('Total spent: ${naira(total)}',
             style: Theme.of(context).textTheme.headlineSmall),
         if (items.isEmpty) const Text('No expenses yet.'),
@@ -199,7 +230,7 @@ class _HomeScreenState extends State<HomeScreen> {
             trailing: Text(naira(t.value)),
           ),
         const Divider(),
-        for (final e in items)
+        for (final e in shown)
           ListTile(
             title: Text(e.title),
             subtitle: Text(
